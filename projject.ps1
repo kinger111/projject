@@ -10,7 +10,7 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     exit
 }
 
-$Host.UI.RawUI.WindowTitle = "SECURIT :: Windows Security Analyzer & Drift Control v3.0"
+$Host.UI.RawUI.WindowTitle = "SECURIT :: Windows Security Analyzer & Drift Control v3.1"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $desktopPath = [Environment]::GetFolderPath("Desktop")
@@ -23,7 +23,6 @@ $global:SnapshotHashFile = Join-Path $global:SnapshotDir "baseline_state.sha256"
 $global:ModuleHtml = [ordered]@{}
 $global:BenchmarkLog = [ordered]@{}
 
-# 9 контролируемых контуров безопасности
 $global:Findings = @{
     UAC_Disabled         = $false # Вес: 20
     AV_Disabled          = $false # Вес: 25
@@ -31,7 +30,7 @@ $global:Findings = @{
     Update_Disabled      = $false # Вес: 15
     SmartScreen_Disabled = $false # Вес: 10
     VBS_HVCI_Disabled    = $false # Вес: 10
-    BCD_Unsafe           = $false # Вес: 15 (отключена проверка подписей драйверов)
+    BCD_Unsafe           = $false # Вес: 15
     Telemetry_Zero       = $false # Вес: 5
     Hosts_Modified       = $false # Вес: 10
 }
@@ -60,7 +59,6 @@ function Calculate-RiskModel {
     if ($global:Findings.Telemetry_Zero)       { $baseScore += 5 }
     if ($global:Findings.Hosts_Modified)       { $baseScore += 10 }
 
-    # Коэффициент синергии угроз
     $synergy = 1.0
     if ($global:Findings.UAC_Disabled -and $global:Findings.AV_Disabled) { $synergy += 0.25 }
     if ($global:Findings.AV_Disabled -and $global:Findings.SmartScreen_Disabled) { $synergy += 0.15 }
@@ -122,21 +120,22 @@ function Print-Header {
 function Show-Menu {
     Print-Header
     $risk = Calculate-RiskModel
-    $snapStatus = if (Test-Path $global:SnapshotFile) { "Есть эталонный снимок" } else { "Снимок не создан" }
+    $snapStatus = if (Test-Path $global:SnapshotFile) { "Снимок S0 активен" } else { "Снимок S0 не создан" }
     Write-Host "    Индекс риска: $($risk.Score)/100 [$($risk.Level)]" -ForegroundColor $risk.Color
     Write-Host "    Контроль дрейфа: $snapStatus" -ForegroundColor DarkGray
     Write-Host "    -----------------------------------------------------" -ForegroundColor DarkGray
     Write-Host "    [1] ЭКСПРЕСС-АУДИТ + ИСПРАВЛЕНИЕ + ОТЧЕТ (В 1 клик)" -ForegroundColor Green
     Write-Host "    -----------------------------------------------------" -ForegroundColor DarkGray
-    Write-Host "    [2] Базовый аудит       (UAC, Defender, Tamper, Update)" -ForegroundColor White
+    Write-Host "    [2] Базовый аудит        (UAC, Defender, Tamper, Update)" -ForegroundColor White
     Write-Host "    [3] Аудит ядра и реестра (Политики, VBS/HVCI, BCD подписи)" -ForegroundColor White
-    Write-Host "    [4] Сетевой стек        (Анализ и очистка файла hosts)" -ForegroundColor White
-    Write-Host "    [5] Контроль дрейфа     (SHA-256 снимок / Сравнение / Откат)" -ForegroundColor Yellow
-    Write-Host "    [6] AI-Проверка файла   (Выбор твикера через Проводник)" -ForegroundColor Magenta
-    Write-Host "    [7] Обслуживание ОС     (Safe-Boost + SFC / DISM)" -ForegroundColor Cyan
+    Write-Host "    [4] Сетевой стек         (Анализ и очистка файла hosts)" -ForegroundColor White
+    Write-Host "    [5] Контроль дрейфа      (SHA-256 снимок / Сравнение / Откат)" -ForegroundColor Yellow
+    Write-Host "    [6] AI-Проверка файла    (Выбор твикера через Проводник)" -ForegroundColor Magenta
+    Write-Host "    [7] Safe-Boost           (Быстрая очистка Temp, DNS, питание)" -ForegroundColor Cyan
+    Write-Host "    [8] Целостность ОС       (Глубокое лечение DISM / SFC)" -ForegroundColor Blue
     Write-Host "    -----------------------------------------------------" -ForegroundColor DarkGray
     Write-Host "    [0] Открыть HTML-отчет и выйти" -ForegroundColor White
-    Write-Host "`n    [>] Нажмите клавишу [1-7, 0] : " -NoNewline -ForegroundColor Green
+    Write-Host "`n    [>] Нажмите клавишу [1-8, 0] : " -NoNewline -ForegroundColor Green
 }
 
 function Check-BasicSecurity ($SilentReturn = $false) {
@@ -265,7 +264,7 @@ function Check-RegistryAndKernel ($SilentReturn = $false) {
         Add-SectionLog $sec "[НОРМА] Фильтр SmartScreen активен." "success"
     }
 
-    # Проверка подписей драйверов в загрузчике BCD
+    # BCD Driver Signature Verification
     $bcdOut = (bcdedit /enum "{current}" 2>$null) -join "`n"
     if ($bcdOut -match "testsigning\s+Yes" -or $bcdOut -match "nointegritychecks\s+Yes") {
         $global:Findings.BCD_Unsafe = $true
@@ -474,48 +473,6 @@ function Manage-ConfigurationDrift {
     Wait-Key | Out-Null
 }
 
-function Maintenance-And-Repair {
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    Print-Header
-    Write-Host " [+] ОБСЛУЖИВАНИЕ И ВОССТАНОВЛЕНИЕ ОС (SAFE-BOOST + SFC/DISM)..." -ForegroundColor Magenta
-    $sec = "maint"
-    $global:ModuleHtml[$sec] = "<div class='section'><strong>[6. ОБСЛУЖИВАНИЕ И ВОССТАНОВЛЕНИЕ ОС]</strong>"
-
-    if (Ask-User "     > Очистить временные файлы Temp (сохраняя кэш Prefetch)? (Y/N)" $sw) {
-        Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item -Path "$env:WINDIR\Temp\*" -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "     [OK] Каталоги Temp очищены." -ForegroundColor Green
-        Add-SectionLog $sec "[ИНФО] Каталоги временных файлов Temp очищены." "info"
-    }
-
-    if (Ask-User "     > Сбросить кэш DNS и сокеты Winsock? (Y/N)" $sw) {
-        ipconfig /flushdns | Out-Null
-        netsh winsock reset | Out-Null
-        Write-Host "     [OK] DNS и Winsock сброшены." -ForegroundColor Green
-        Add-SectionLog $sec "[ИНФО] Выполнен сброс DNS и Winsock." "info"
-    }
-
-    if (Ask-User "     > Запустить проверку системных файлов (sfc /scannow)? (Y/N)" $sw) {
-        Write-Host " [~] Сканирование системных файлов..." -ForegroundColor Yellow
-        $sfcOutput = sfc /scannow
-        if ($LASTEXITCODE -eq 0 -or $sfcOutput -match "не обнаружила" -or $sfcOutput -match "did not find") {
-            Write-Host "     [OK] Повреждений системных файлов не найдено." -ForegroundColor Green
-            Add-SectionLog $sec "[НОРМА] SFC не выявил повреждений системных файлов." "success"
-        } else {
-            Write-Host "     [!] SFC завершил работу с предупреждениями." -ForegroundColor Yellow
-            Add-SectionLog $sec "[ПРЕДУПРЕЖДЕНИЕ] SFC обнаружил расхождения компонентов." "warning"
-        }
-    }
-
-    $sw.Stop()
-    $elapsed = [Math]::Round($sw.Elapsed.TotalSeconds, 3)
-    $global:BenchmarkLog["Обслуживание ОС"] = "${elapsed} с"
-    $global:ModuleHtml[$sec] += "</div>"
-
-    Write-Host "`n Время выполнения: ${elapsed} с | Нажмите любую клавишу..." -ForegroundColor Cyan
-    Wait-Key | Out-Null
-}
-
 function Invoke-AIScriptAudit {
     Print-Header
     Write-Host " [+] ИНТЕЛЛЕКТУАЛЬНЫЙ АУДИТОР ТВИКЕРОВ (MITRE ATT&CK)..." -ForegroundColor Magenta
@@ -538,7 +495,6 @@ function Invoke-AIScriptAudit {
     $sec = "ai_audit"
     $global:ModuleHtml[$sec] = "<div class='section'><strong>[5. AI-АНАЛИЗ СТОРОННЕГО СКРИПТА: $fileName]</strong>"
 
-    # Исключаем ложное срабатывание на собственный код SECURIT
     if ($targetFile -eq $PSCommandPath -or (Select-String -Path $targetFile -Pattern "Windows Security Analyzer & Drift Control" -Quiet)) {
         $sw.Stop()
         Write-Host "`n [i] Выбран доверенный программный комплекс SECURIT." -ForegroundColor Cyan
@@ -609,6 +565,99 @@ function Invoke-AIScriptAudit {
     Wait-Key | Out-Null
 }
 
+function Safe-Boost {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    Print-Header
+    Write-Host " [+] БЫСТРОЕ БЕЗОПАСНОЕ ОБСЛУЖИВАНИЕ (SAFE-BOOST)..." -ForegroundColor Magenta
+    Write-Host " -----------------------------------------------------" -ForegroundColor DarkGray
+    $sec = "safeboost"
+    $global:ModuleHtml[$sec] = "<div class='section'><strong>[6. МОДУЛЬ SAFE-BOOST]</strong>"
+
+    if (Ask-User "     > Очистить временные файлы Temp (сохраняя кэш Prefetch)? (Y/N)" $sw) {
+        Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -Path "$env:WINDIR\Temp\*" -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Host "     [OK] Каталоги Temp очищены." -ForegroundColor Green
+        Add-SectionLog $sec "[ИНФО] Временные файлы Temp очищены." "info"
+    }
+
+    if (Ask-User "     > Отключить файл гибернации (hiberfil.sys)? (Y/N)" $sw) {
+        powercfg.exe /hibernate off *>&1 | Out-Null
+        Write-Host "     [OK] Файл гибернации отключен." -ForegroundColor Green
+        Add-SectionLog $sec "[ИНФО] Файл гибернации отключен." "info"
+    }
+
+    if (Ask-User "     > Сбросить кэш DNS и сокеты Winsock? (Y/N)" $sw) {
+        ipconfig /flushdns | Out-Null
+        netsh winsock reset | Out-Null
+        Write-Host "     [OK] DNS и Winsock сброшены." -ForegroundColor Green
+        Add-SectionLog $sec "[ИНФО] Выполнен сброс DNS и Winsock." "info"
+    }
+
+    $battery = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue
+    if ($null -eq $battery) {
+        if (Ask-User "     > Стационарный ПК: включить схему 'Высокая производительность'? (Y/N)" $sw) {
+            powercfg -setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c | Out-Null
+            Write-Host "     [OK] Активирован профиль 'Высокая производительность'." -ForegroundColor Green
+            Add-SectionLog $sec "[ИНФО] Активирован профиль 'Высокая производительность'." "info"
+        }
+    } else {
+        Write-Host "     [i] Ноутбук: сохранен сбалансированный профиль питания." -ForegroundColor Yellow
+        Add-SectionLog $sec "[ИНФО] Ноутбук: сохранен сбалансированный профиль." "info"
+    }
+
+    $sw.Stop()
+    $elapsed = [Math]::Round($sw.Elapsed.TotalSeconds, 3)
+    $global:BenchmarkLog["Safe-Boost"] = "${elapsed} с"
+    $global:ModuleHtml[$sec] += "</div>"
+
+    Write-Host "`n Время выполнения Safe-Boost: ${elapsed} с | Нажмите любую клавишу..." -ForegroundColor Cyan
+    Wait-Key | Out-Null
+}
+
+function Repair-SystemIntegrity {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    Print-Header
+    Write-Host " [+] ГЛУБОКОЕ ВОССТАНОВЛЕНИЕ ЦЕЛОСТНОСТИ ОС (DISM / SFC)..." -ForegroundColor Magenta
+    Write-Host " -----------------------------------------------------" -ForegroundColor DarkGray
+    $sec = "repair"
+    $global:ModuleHtml[$sec] = "<div class='section'><strong>[7. ЦЕЛОСТНОСТЬ ХРАНИЛИЩА (DISM / SFC)]</strong>"
+
+    if (Ask-User "     > Запустить восстановление хранилища DISM /RestoreHealth? (Y/N)" $sw) {
+        Write-Host " [*] Выполняется DISM /RestoreHealth (может занять несколько минут)..." -ForegroundColor Yellow
+        DISM /Online /Cleanup-Image /RestoreHealth | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "     [OK] DISM успешно завершен (ExitCode = 0)." -ForegroundColor Green
+            Add-SectionLog $sec "[ИСПРАВЛЕНО] DISM /RestoreHealth завершен успешно." "success"
+        } else {
+            Write-Host "     [!] DISM завершен с кодом: $LASTEXITCODE." -ForegroundColor Red
+            Add-SectionLog $sec "[ОШИБКА] DISM завершился с кодом $LASTEXITCODE." "danger"
+        }
+    }
+
+    if (Ask-User "     > Запустить проверку системных файлов (sfc /scannow)? (Y/N)" $sw) {
+        Write-Host " [~] Сканирование системных файлов SFC..." -ForegroundColor Yellow
+        $sfcOutput = sfc /scannow
+        if ($LASTEXITCODE -eq 0 -or $sfcOutput -match "не обнаружила" -or $sfcOutput -match "did not find") {
+            Write-Host "     [OK] Целостность системных файлов сохранена." -ForegroundColor Green
+            Add-SectionLog $sec "[НОРМА] SFC не выявил повреждений системных файлов." "success"
+        } elseif ($sfcOutput -match "восстановила" -or $sfcOutput -match "successfully repaired") {
+            Write-Host "     [OK] Поврежденные системные файлы восстановлены." -ForegroundColor Green
+            Add-SectionLog $sec "[ИСПРАВЛЕНО] SFC восстановил поврежденные файлы." "success"
+        } else {
+            Write-Host "     [!] SFC зафиксировал ошибки целостности компонентов." -ForegroundColor Red
+            Add-SectionLog $sec "[УГРОЗА] SFC зафиксировал ошибки целостности." "danger"
+        }
+    }
+
+    $sw.Stop()
+    $elapsed = [Math]::Round($sw.Elapsed.TotalSeconds, 3)
+    $global:BenchmarkLog["DISM / SFC"] = "${elapsed} с"
+    $global:ModuleHtml[$sec] += "</div>"
+
+    Write-Host "`n Время выполнения DISM/SFC: ${elapsed} с | Нажмите любую клавишу..." -ForegroundColor Cyan
+    Wait-Key | Out-Null
+}
+
 function Export-And-OpenReport {
     Clear-Host
     $finalRisk = Calculate-RiskModel
@@ -635,7 +684,7 @@ function Export-And-OpenReport {
     </style>
 </head>
 <body>
-    <h2>ОТЧЕТ АУДИТА БЕЗОПАСНОСТИ И ДРЕЙФА КОНФИГУРАЦИЙ WINDOWS (v3.0)</h2>
+    <h2>ОТЧЕТ АУДИТА БЕЗОПАСНОСТИ И ДРЕЙФА КОНФИГУРАЦИЙ WINDOWS (v3.1)</h2>
     <div class="summary-box">
         <div class="log-entry info">Время формирования отчета: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")</div>
         <div class="log-entry $($finalRisk.Css)">Итоговый индекс конфигурационного риска: $($finalRisk.Score) / 100 — $($finalRisk.Level)</div>
@@ -669,7 +718,8 @@ while ($true) {
         '4' { Check-Network; Show-Menu }
         '5' { Manage-ConfigurationDrift; Show-Menu }
         '6' { Invoke-AIScriptAudit; Show-Menu }
-        '7' { Maintenance-And-Repair; Show-Menu }
+        '7' { Safe-Boost; Show-Menu }
+        '8' { Repair-SystemIntegrity; Show-Menu }
         '0' { Export-And-OpenReport; exit }
         default { }
     }
