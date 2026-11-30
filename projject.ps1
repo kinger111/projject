@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 
 Add-Type -AssemblyName System.Windows.Forms
 
