@@ -1549,7 +1549,7 @@ function Invoke-SafeBoost {
         }
     }
     if (Read-UserYesNo "     > Сбросить Winsock? Это отключит VPN до перезагрузки. (Y/N)" $sw -AlwaysAsk) {
-        & netsh.exe winsock reset | Out-Host
+        & netsh.exe winsock reset | Out-Null
         if ($LASTEXITCODE -eq 0) {
             Write-Host "     [OK] Winsock сброшен. Перезагрузите компьютер, иначе сеть и VPN могут не работать." -ForegroundColor Yellow
             Add-SectionLog $section "Winsock сброшен. Требуется перезагрузка." "warning"
