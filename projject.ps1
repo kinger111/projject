@@ -29,6 +29,7 @@ $script:ModuleHtml = [ordered]@{}
 $script:BenchmarkLog = [ordered]@{}
 $script:AnyCheckDone = $false
 $script:AutoFix = $false
+$script:AuditOnly = $false
 $script:Findings = @{
     UAC_Disabled             = $null
     AV_Disabled              = $null
@@ -76,6 +77,7 @@ function Read-UserYesNo {
         $Stopwatch = $null,
         [switch]$AlwaysAsk
     )
+    if ($script:AuditOnly) { return $false }
     if ($script:AutoFix -and -not $AlwaysAsk) {
         Write-Host ("{0}  Y (авто)" -f $Prompt) -ForegroundColor DarkGray
         return $true
@@ -275,7 +277,11 @@ function Get-DefenderStatus {
         if ($null -ne $mp.PSObject.Properties['NISEnabled'] -and $null -ne $mp.NISEnabled) {
             $status.Nis = [bool]$mp.NISEnabled
         }
-        if ($null -ne $mp.PSObject.Properties['TamperProtection']) {
+        $tamper = $mp.PSObject.Properties['IsTamperProtected']
+        if ($null -ne $tamper -and $null -ne $tamper.Value) {
+            $status.Tamper = ConvertTo-TamperOn $tamper.Value
+        }
+        if ($null -eq $status.Tamper -and $null -ne $mp.PSObject.Properties['TamperProtection']) {
             $status.Tamper = ConvertTo-TamperOn $mp.TamperProtection
         }
     } catch {
@@ -735,7 +741,7 @@ function Show-MainMenu {
     }
     Write-Host "    Контроль дрейфа: $snap" -ForegroundColor DarkGray
     Write-Host "    -----------------------------------------------------" -ForegroundColor DarkGray
-    Write-Host "    [1] Экспресс-аудит (один вопрос, затем отчёт)" -ForegroundColor Green
+    Write-Host "    [1] Экспресс-аудит (по умолчанию без изменений, затем отчёт)" -ForegroundColor Green
     Write-Host "    -----------------------------------------------------" -ForegroundColor DarkGray
     Write-Host "    [2] Базовый аудит        (UAC, Defender, Tamper, Update)" -ForegroundColor White
     Write-Host "    [3] Ядро и реестр        (SmartScreen, VBS/HVCI, BCD)" -ForegroundColor White
@@ -1148,10 +1154,13 @@ function Invoke-DriftControl {
             'HostsMissing','HostsUnreadable','HostsSha256'
         )
         $drifts = New-Object System.Collections.Generic.List[string]
+        $changed = @{}
+        $diagnostic = @('DefenderRealtime','TamperProtection','WuauservStatus','VbsStatus','HvciRunning','BcdReadable','HostsMissing','HostsUnreadable')
         foreach ($field in $fields) {
             if (-not (Test-DriftEqual $saved.$field $now[$field])) {
                 $line = "{0}: {1} -> {2}" -f $field, (Format-DriftValue $saved.$field), (Format-DriftValue $now[$field])
                 $drifts.Add($line) | Out-Null
+                $changed[$field] = $true
             }
         }
         $sw.Stop()
@@ -1166,17 +1175,49 @@ function Invoke-DriftControl {
                 Write-Host ("     -> {0}" -f $line) -ForegroundColor Yellow
                 Add-SectionLog $section $line "danger"
             }
-            if (Read-UserYesNo "`n     > Откатить поля к S0? Вернутся и слабые настройки, если они были в снимке. (Y/N)" $null -AlwaysAsk) {
-                $failures = Invoke-SnapshotRollback -Saved $saved
-                if ($failures.Count -eq 0) {
-                    Write-Host "     [OK] Откат выполнен и перечитан. Для BCD и VBS может понадобиться перезагрузка." -ForegroundColor Green
-                    Add-SectionLog $section "Откат к S0 подтверждён повторным чтением изменённых полей." "success"
-                } else {
-                    Write-Host "     [!] Откат выполнился не целиком:" -ForegroundColor Red
-                    foreach ($failure in $failures) {
-                        Write-Host ("        - {0}" -f $failure) -ForegroundColor Red
-                        Add-SectionLog $section $failure "danger"
+            $targets = @($changed.Keys | Where-Object { $_ -notin $diagnostic })
+            if ($targets.Count -eq 0) {
+                $msg = "Изменились только диагностические поля; откат не применяется."
+                Write-Host "     [i] $msg" -ForegroundColor Yellow
+                Add-SectionLog $section $msg "warning"
+            } elseif (Read-UserYesNo "`n     > Откатить поддерживаемые настройки к S0? Слабые значения из снимка тоже могут вернуться. (Y/N)" $null -AlwaysAsk) {
+                $failures = @(Invoke-SnapshotRollback -Saved $saved)
+                foreach ($failure in $failures) {
+                    Write-Host ("     [!] {0}" -f $failure) -ForegroundColor Red
+                    Add-SectionLog $section $failure "danger"
+                }
+
+                try {
+                    $after = Get-SystemSecurityState
+                    $remaining = 0
+                    foreach ($field in $fields) {
+                        $same = Test-DriftEqual $saved.$field $after[$field]
+                        if ($same -and -not $changed.ContainsKey($field)) { continue }
+                        if ($same) {
+                            $label = "Совпадает с S0 после отката"; $color = "Green"; $css = "success"
+                        } elseif ($field -in $diagnostic) {
+                            $label = "Осталось отличие (только диагностика)"; $color = "Yellow"; $css = "warning"
+                        } else {
+                            $label = "Осталось отличие"; $color = "Red"; $css = "danger"
+                        }
+                        if (-not $same) { $remaining++ }
+                        $line = "{0}: {1} (S0: {2}; сейчас: {3})" -f $label, $field, (Format-DriftValue $saved.$field), (Format-DriftValue $after[$field])
+                        Write-Host "     $line" -ForegroundColor $color
+                        Add-SectionLog $section $line $css
                     }
+                    if ($remaining -eq 0 -and $failures.Count -eq 0) {
+                        $msg = "Повторная проверка: все сравниваемые поля совпадают с S0."
+                        Write-Host "     [OK] $msg" -ForegroundColor Green
+                        Add-SectionLog $section $msg "success"
+                    } else {
+                        $msg = "Полное совпадение с S0 не подтверждено: отличий $remaining, ошибок при откате $($failures.Count)."
+                        Write-Host "     [!] $msg" -ForegroundColor Yellow
+                        Add-SectionLog $section $msg "warning"
+                    }
+                } catch {
+                    $msg = "Результат отката не подтверждён: повторное чтение не выполнено ($($_.Exception.Message))."
+                    Write-Host "     [!] $msg" -ForegroundColor Red
+                    Add-SectionLog $section $msg "danger"
                 }
             }
         }
@@ -1448,7 +1489,8 @@ function Invoke-ScriptRiskAudit {
     }
 
     $apiKey = $env:OPENROUTER_API_KEY
-    if (-not [string]::IsNullOrWhiteSpace($apiKey)) {
+    if (-not [string]::IsNullOrWhiteSpace($apiKey) -and
+        (Read-UserYesNo "     > Отправить первые 8000 символов выбранного файла в OpenRouter для облачного пояснения? (Y/N)" $sw -AlwaysAsk)) {
         try {
             $sample = $text
             if ($sample.Length -gt 8000) { $sample = $sample.Substring(0, 8000) }
@@ -1549,7 +1591,7 @@ function Invoke-SafeBoost {
         }
     }
     if (Read-UserYesNo "     > Сбросить Winsock? Это отключит VPN до перезагрузки. (Y/N)" $sw -AlwaysAsk) {
-        & netsh.exe winsock reset | Out-Null
+        & netsh.exe winsock reset | Out-Host
         if ($LASTEXITCODE -eq 0) {
             Write-Host "     [OK] Winsock сброшен. Перезагрузите компьютер, иначе сеть и VPN могут не работать." -ForegroundColor Yellow
             Add-SectionLog $section "Winsock сброшен. Требуется перезагрузка." "warning"
@@ -1682,7 +1724,7 @@ function Export-AuditReport {
         <div class="log-entry $css">Индекс конфигурационного риска: $safeScore</div>
         <div class="log-entry info">Хронометраж: $bench</div>
         <div class="log-entry info">Телеметрия в индекс не входит. Непрочитанный контур не считается безопасным и не попадает в знаменатель 100.</div>
-        <div class="log-entry info">Пункт 6 — гибридный статический анализатор: сигнатуры MITRE ATT&CK локально, LLM только при заданном OPENROUTER_API_KEY.</div>
+        <div class="log-entry info">Пункт 6 — гибридный статический анализатор: сигнатуры MITRE ATT&CK локально, LLM только при заданном OPENROUTER_API_KEY и отдельном согласии на отправку фрагмента файла.</div>
         <div class="log-entry info">Снимок S0: SHA-256 файла JSON и ACL SYSTEM/Administrators. Это защита от случайной порчи и непривилегированной записи, не от администратора.</div>
     </div>
     $sections
@@ -1713,10 +1755,17 @@ while ($true) {
             '1' {
                 Write-Banner
                 $script:AutoFix = Read-UserYesNo "     > Автоматически исправлять UAC, Defender, DisableAntiSpyware, Windows Update и SmartScreen? VBS, BCD, hosts и телеметрия всё равно спросят отдельно. (Y/N)" $null -AlwaysAsk
-                Invoke-BasicSecurityAudit -SilentReturn -Express
-                Invoke-RegistryKernelAudit -SilentReturn -Express
-                Invoke-HostsAudit -SilentReturn -Express
-                Export-AuditReport | Out-Null
+                $script:AuditOnly = -not $script:AutoFix
+                try {
+                    if ($script:AuditOnly) { Write-Host "     [i] Режим только аудита: настройки Windows не меняются." -ForegroundColor Cyan }
+                    Invoke-BasicSecurityAudit -SilentReturn -Express
+                    Invoke-RegistryKernelAudit -SilentReturn -Express
+                    Invoke-HostsAudit -SilentReturn -Express
+                    Export-AuditReport | Out-Null
+                } finally {
+                    $script:AuditOnly = $false
+                    $script:AutoFix = $false
+                }
                 exit 0
             }
             '2' { $script:AutoFix = $false; Invoke-BasicSecurityAudit; Show-MainMenu }
