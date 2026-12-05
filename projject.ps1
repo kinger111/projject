@@ -763,7 +763,7 @@ function Invoke-BasicSecurityAudit {
     $step = $(if ($Express) { "[1/3] " } else { "" })
     Write-Host (" [+] {0}БАЗОВЫЙ АУДИТ ЗАЩИТНЫХ КОНТУРОВ..." -f $step) -ForegroundColor Magenta
     $section = "basic"
-    $script:ModuleHtml[$section] = "<div class='section'><strong>[1. БАЗОВЫЙ АУДИТ БЕЗОПАСНОСТИ]</strong>"
+    $script:ModuleHtml[$section] = "<div class='section'><strong>[2. БАЗОВЫЙ АУДИТ БЕЗОПАСНОСТИ]</strong>"
 
     $uac = Get-UacState
     if ($uac.Disabled) {
@@ -896,7 +896,7 @@ function Invoke-RegistryKernelAudit {
     $step = $(if ($Express) { "[2/3] " } else { "" })
     Write-Host ("`n [+] {0}АУДИТ SMARTSCREEN, BCD И VBS/HVCI..." -f $step) -ForegroundColor Magenta
     $section = "registry"
-    $script:ModuleHtml[$section] = "<div class='section'><strong>[2. SMARTSCREEN, BCD, VBS/HVCI]</strong>"
+    $script:ModuleHtml[$section] = "<div class='section'><strong>[3. SMARTSCREEN, BCD, VBS/HVCI]</strong>"
 
     $smart = Get-SmartScreenState
     if ($smart.Disabled) {
@@ -1032,7 +1032,7 @@ function Invoke-HostsAudit {
     $step = $(if ($Express) { "[3/3] " } else { "" })
     Write-Host ("`n [+] {0}АУДИТ ФАЙЛА HOSTS..." -f $step) -ForegroundColor Magenta
     $section = "network"
-    $script:ModuleHtml[$section] = "<div class='section'><strong>[3. ФАЙЛ HOSTS]</strong>"
+    $script:ModuleHtml[$section] = "<div class='section'><strong>[4. ФАЙЛ HOSTS]</strong>"
     $hosts = Get-HostsReport
 
     if ($hosts.Missing -or $hosts.Unreadable -or $hosts.Rules.Count -gt 0) {
@@ -1110,7 +1110,7 @@ function Invoke-DriftControl {
     Write-Host ""
     if ($choice -ne '1' -and $choice -ne '2') { return }
     $section = "drift"
-    $script:ModuleHtml[$section] = "<div class='section'><strong>[4. КОНТРОЛЬ ДРЕЙФА]</strong>"
+    $script:ModuleHtml[$section] = "<div class='section'><strong>[5. КОНТРОЛЬ ДРЕЙФА]</strong>"
     if ($choice -eq '1') {
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         $state = Get-SystemSecurityState
@@ -1439,7 +1439,7 @@ function Invoke-ScriptRiskAudit {
     $safeLeaf = [System.Net.WebUtility]::HtmlEncode($leaf)
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $section = "fileaudit"
-    $script:ModuleHtml[$section] = "<div class='section'><strong>[5. ПРОВЕРКА ФАЙЛА: $safeLeaf]</strong>"
+    $script:ModuleHtml[$section] = "<div class='section'><strong>[6. ПРОВЕРКА ФАЙЛА: $safeLeaf]</strong>"
     $script:AnyCheckDone = $true
 
     if ($PSCommandPath -and ((Resolve-Path -LiteralPath $target).Path -eq (Resolve-Path -LiteralPath $PSCommandPath).Path)) {
@@ -1469,11 +1469,11 @@ function Invoke-ScriptRiskAudit {
 
     $rules = @(
         @{ Regex = 'EnableLUA\s*(?:=|-Value|/d)\s*0\b|EnableLUA.{0,80}(?:-Value|/d|=)\s*0\b|EnableLUA.{0,40}dword:0+\b'; Name = "Отключение UAC"; Mitre = "T1548.002"; Risk = 25; Sev = "danger" },
-        @{ Regex = 'DisableAntiSpyware|DisableRealtimeMonitoring\s+\$true|DisableIOAVProtection\s+\$true|DisableBehaviorMonitoring\s+\$true|sc(\.exe)?\s+config\s+WinDefend\b.{0,40}disabled'; Name = "Отключение Защитника"; Mitre = "T1562.001"; Risk = 35; Sev = "danger" },
+        @{ Regex = 'DisableAntiSpyware\s*(?:=|-Value|/d)\s*1\b|DisableAntiSpyware.{0,80}(?:-Value|/d|=)\s*1\b|DisableAntiSpyware.{0,40}dword:0*1\b|DisableRealtimeMonitoring\s+\$true|DisableIOAVProtection\s+\$true|DisableBehaviorMonitoring\s+\$true|sc(\.exe)?\s+config\s+WinDefend\b.{0,40}disabled'; Name = "Отключение Защитника"; Mitre = "T1562.001"; Risk = 35; Sev = "danger" },
         @{ Regex = 'EnableSmartScreen\s*(?:=|-Value|/d)\s*0\b|EnableSmartScreen.{0,80}(?:-Value|/d|=)\s*0\b|SmartScreenEnabled.{0,30}Off'; Name = "Отключение SmartScreen"; Mitre = "T1562.001"; Risk = 15; Sev = "warning" },
         @{ Regex = 'Set-Service\s+([''"]?)wuauserv\1.{0,40}-StartupType\s+Disabled|wuauserv.{0,40}start\s*=\s*disabled|NoAutoUpdate.{0,20}dword:0*1\b'; Name = "Блокировка обновлений"; Mitre = "T1562.001"; Risk = 15; Sev = "warning" },
         @{ Regex = 'testsigning\s+on|nointegritychecks\s+on'; Name = "Отключение проверки подписей драйверов"; Mitre = "T1553.006"; Risk = 30; Sev = "danger" },
-        @{ Regex = 'EnableVirtualizationBasedSecurity\s*=\s*0\b|HypervisorEnforcedCodeIntegrity.{0,80}Enabled.{0,20}=\s*0\b'; Name = "Отключение VBS/HVCI"; Mitre = "T1562.001"; Risk = 15; Sev = "warning" },
+        @{ Regex = 'EnableVirtualizationBasedSecurity\s*(?:=|-Value|/d)\s*0\b|EnableVirtualizationBasedSecurity.{0,80}(?:-Value|/d|=)\s*0\b|EnableVirtualizationBasedSecurity.{0,40}dword:0+\b|HypervisorEnforcedCodeIntegrity.{0,80}Enabled.{0,40}(?:=|-Value|/d)\s*0\b|HypervisorEnforcedCodeIntegrity.{0,80}Enabled.{0,20}dword:0+\b'; Name = "Отключение VBS/HVCI"; Mitre = "T1562.001"; Risk = 15; Sev = "warning" },
         @{ Regex = 'Invoke-Expression|\biex\b|-EncodedCommand|(?:^|\s)-enc\b|DownloadString|Invoke-WebRequest.{0,80}\|\s*iex'; Name = "Динамический запуск или загрузка кода"; Mitre = "T1059.001"; Risk = 30; Sev = "danger" },
         @{ Regex = 'vssadmin.{0,40}delete\s+shadows|recoveryenabled\s+no|Add-MpPreference.{0,80}-ExclusionPath'; Name = "Стирание восстановления или исключение Defender"; Mitre = "T1490"; Risk = 40; Sev = "danger" }
     )
@@ -1561,16 +1561,18 @@ function Invoke-SafeBoost {
     Write-Banner
     Write-Host " [+] SAFE-BOOST" -ForegroundColor Magenta
     $section = "safeboost"
-    $script:ModuleHtml[$section] = "<div class='section'><strong>[6. SAFE-BOOST]</strong>"
-    $script:AnyCheckDone = $true
+    $script:ModuleHtml[$section] = "<div class='section'><strong>[7. SAFE-BOOST]</strong>"
+    $didAction = $false
 
     if (Read-UserYesNo "     > Удалить из Temp только объекты старше 2 дней, не трогая ссылки? (Y/N)" $sw -AlwaysAsk) {
+        $didAction = $true
         $countUser = Clear-OldTempFiles -Root $env:TEMP
         $countWin = Clear-OldTempFiles -Root (Join-Path $env:WINDIR "Temp")
         Write-Host ("     [OK] Удалено объектов: пользовательский Temp {0}, Windows\Temp {1}." -f $countUser, $countWin) -ForegroundColor Green
         Add-SectionLog $section ("Удалены объекты Temp старше 2 дней: {0} + {1}. Свежие файлы и reparse points не трогались." -f $countUser, $countWin) "info"
     }
     if (Read-UserYesNo "     > Отключить гибернацию (исчезнет и быстрый запуск)? (Y/N)" $sw -AlwaysAsk) {
+        $didAction = $true
         & powercfg.exe /hibernate off
         if ($LASTEXITCODE -eq 0) {
             Write-Host "     [OK] Гибернация отключена." -ForegroundColor Green
@@ -1581,6 +1583,7 @@ function Invoke-SafeBoost {
         }
     }
     if (Read-UserYesNo "     > Сбросить только кэш DNS? (Y/N)" $sw -AlwaysAsk) {
+        $didAction = $true
         & ipconfig.exe /flushdns | Out-Host
         if ($LASTEXITCODE -eq 0) {
             Write-Host "     [OK] Кэш DNS сброшен." -ForegroundColor Green
@@ -1591,6 +1594,7 @@ function Invoke-SafeBoost {
         }
     }
     if (Read-UserYesNo "     > Сбросить Winsock? Это отключит VPN до перезагрузки. (Y/N)" $sw -AlwaysAsk) {
+        $didAction = $true
         & netsh.exe winsock reset | Out-Host
         if ($LASTEXITCODE -eq 0) {
             Write-Host "     [OK] Winsock сброшен. Перезагрузите компьютер, иначе сеть и VPN могут не работать." -ForegroundColor Yellow
@@ -1603,6 +1607,7 @@ function Invoke-SafeBoost {
     $battery = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue
     if ($battery) { Write-Host "     [i] Найдена батарея: высокая производительность быстрее сажает заряд." -ForegroundColor Yellow }
     if (Read-UserYesNo "     > Включить схему «Высокая производительность», если она есть в системе? (Y/N)" $sw -AlwaysAsk) {
+        $didAction = $true
         $list = (& powercfg.exe /L | Out-String)
         $guid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
         if ($list -notmatch $guid) {
@@ -1621,8 +1626,13 @@ function Invoke-SafeBoost {
     }
 
     $sw.Stop()
-    $script:BenchmarkLog["Safe-Boost"] = ("{0} с" -f [Math]::Round($sw.Elapsed.TotalSeconds, 3))
-    $script:ModuleHtml[$section] += "</div>"
+    if ($didAction) {
+        $script:BenchmarkLog["Safe-Boost"] = ("{0} с" -f [Math]::Round($sw.Elapsed.TotalSeconds, 3))
+        $script:ModuleHtml[$section] += "</div>"
+        $script:AnyCheckDone = $true
+    } else {
+        $script:ModuleHtml.Remove($section)
+    }
     Write-Host "`n Нажмите любую клавишу..." -ForegroundColor Cyan
     Read-MenuKey | Out-Null
 }
@@ -1632,10 +1642,11 @@ function Invoke-SystemRepair {
     Write-Banner
     Write-Host " [+] DISM / SFC" -ForegroundColor Magenta
     $section = "repair"
-    $script:ModuleHtml[$section] = "<div class='section'><strong>[7. DISM / SFC]</strong>"
-    $script:AnyCheckDone = $true
+    $script:ModuleHtml[$section] = "<div class='section'><strong>[8. DISM / SFC]</strong>"
+    $didAction = $false
 
     if (Read-UserYesNo "     > Запустить DISM /RestoreHealth? Вывод будет виден, это долго. (Y/N)" $sw -AlwaysAsk) {
+        $didAction = $true
         & DISM.exe /Online /Cleanup-Image /RestoreHealth
         $code = $LASTEXITCODE
         if ($code -eq 0) {
@@ -1650,6 +1661,7 @@ function Invoke-SystemRepair {
         }
     }
     if (Read-UserYesNo "     > Запустить sfc /scannow? (Y/N)" $sw -AlwaysAsk) {
+        $didAction = $true
         $sfcLines = @(& sfc.exe /scannow | Tee-Object -Variable sfcCapture | Out-Host)
         $code = $LASTEXITCODE
         $sfcText = ($sfcCapture | Out-String)
@@ -1669,8 +1681,13 @@ function Invoke-SystemRepair {
     }
 
     $sw.Stop()
-    $script:BenchmarkLog["DISM / SFC"] = ("{0} с" -f [Math]::Round($sw.Elapsed.TotalSeconds, 3))
-    $script:ModuleHtml[$section] += "</div>"
+    if ($didAction) {
+        $script:BenchmarkLog["DISM / SFC"] = ("{0} с" -f [Math]::Round($sw.Elapsed.TotalSeconds, 3))
+        $script:ModuleHtml[$section] += "</div>"
+        $script:AnyCheckDone = $true
+    } else {
+        $script:ModuleHtml.Remove($section)
+    }
     Write-Host "`n Нажмите любую клавишу..." -ForegroundColor Cyan
     Read-MenuKey | Out-Null
 }
